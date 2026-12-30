@@ -31,10 +31,13 @@ services:
         sync: false
       - key: SESSION_DRIVER
         value: database
+<<<<<<< HEAD
       - key: SESSION_SAME_SITE
         value: none
       - key: SESSION_SECURE_COOKIE
         value: "true"
+=======
+>>>>>>> setup/workflow
       - key: CACHE_STORE
         value: database
       - key: QUEUE_CONNECTION
