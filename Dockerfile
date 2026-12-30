@@ -1,17 +1,4 @@
-# --- Stage 1: Build Vite + Inertia + React Assets ---
-FROM node:22-alpine AS assets
-WORKDIR /app
-
-COPY package.json yarn.lock* package-lock.json* ./
-RUN if [ -f yarn.lock ]; then yarn install --frozen-lockfile --ignore-optional; \
-    elif [ -f package-lock.json ]; then npm ci; \
-    else npm install; fi
-
-COPY . .
-ENV NODE_OPTIONS="--max-old-space-size=1024"
-RUN npx vite build
-
-# --- Stage 2: Install Composer Dependencies (Excluded from Final Image) ---
+# --- Stage 1: Install Composer Dependencies First ---
 FROM composer:2 AS vendor
 WORKDIR /app
 
@@ -24,6 +11,22 @@ RUN composer install \
     --prefer-dist \
     --optimize-autoloader \
     --ignore-platform-reqs
+
+# --- Stage 2: Build Vite + Inertia + React Assets (With vendor/ available) ---
+FROM node:22-alpine AS assets
+WORKDIR /app
+
+COPY package.json yarn.lock* package-lock.json* ./
+RUN if [ -f yarn.lock ]; then yarn install --frozen-lockfile --ignore-optional; \
+    elif [ -f package-lock.json ]; then npm ci; \
+    else npm install; fi
+
+COPY . .
+COPY --from=vendor /app/vendor ./vendor
+
+ENV NODE_OPTIONS="--max-old-space-size=1024"
+RUN npx vite build
+
 
 # --- Stage 3: Ultra-Slim Production PHP 8.4-FPM + Nginx (~115 MB) ---
 FROM php:8.4-fpm-alpine
