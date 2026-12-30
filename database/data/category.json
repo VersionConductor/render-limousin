@@ -1,0 +1,32 @@
+[
+    {
+        "name": "Neural Tech",
+        "slug": "NEURAL-TECH",
+        "description": "\"Neural tech\" commonly refers to neurotechnology—devices and interfaces that connect with the nervous system—or to artificial neural networks in AI, as well as several distinct companies bearing the name.",
+        "is_active": true
+    },
+    {
+        "name": "Quantum Wearables",
+        "slug": "QUANTUM-WEARABLES",
+        "description": "Quantum wearables refer to wearable devices that use quantum sensing physics, connect to quantum-branded wellness or audio ecosystems, or carry \"Quantum\" product branding",
+        "is_active": true
+    },
+    {
+        "name": "Holo Displays",
+        "slug": "HOLO-DISPLAYS",
+        "description": "A holographic display creates three-dimensional images using light diffraction or spatial light modulation so viewers can see depth and perspective without wearing special glasses",
+        "is_active": true
+    },
+    {
+        "name": "Cyber Audio",
+        "slug": "CYBER-AUDIO",
+        "description": "\"Cyber Audio\" can refer to several audio brands, stores, music projects, or sci-fi concepts depending on what you are looking for.",
+        "is_active": true
+    },
+    {
+        "name": "Quantum Gaming",
+        "slug": "QUANTUM-GAMING",
+        "description": "\"Quantum Gaming\" can refer to several different companies, gaming hardware lines, simulation communities, or the concept of using quantum computing in video games",
+        "is_active": true
+    }
+]
