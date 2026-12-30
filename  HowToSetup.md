@@ -121,3 +121,19 @@ public function boot(): void
 }
 
 ```
+-- After successfully uploaded to render
+- 1. Set this env to render environment
+```
+DB_CONNECTION=mysql
+DB_HOST=aivencloud.com
+DB_PORT=12345
+DB_DATABASE=defaultdb
+DB_USERNAME=avnadmin
+DB_PASSWORD=your-database-password
+```
+
+- 2. And update the env
+```
+SESSION_DRIVER=database
+CACHE_STORE=database
+```
