@@ -137,3 +137,7 @@ DB_PASSWORD=your-database-password
 SESSION_DRIVER=database
 CACHE_STORE=database
 ```
+- 3. Set filesystem disk to public
+```
+FILESYSTEM_DISK=public
+```
