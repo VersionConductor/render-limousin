@@ -12,9 +12,13 @@ RUN composer install \
     --optimize-autoloader \
     --ignore-platform-reqs
 
-# --- Stage 2: Build Vite + Inertia + React Assets (With vendor/ available) ---
+# --- Stage 2: Build Vite + Inertia + React Assets (Includes PHP CLI for Laravel Wayfinder) ---
 FROM node:22-alpine AS assets
 WORKDIR /app
+
+# Install minimal PHP 8.4 CLI so Vite plugins (like @laravel/vite-plugin-wayfinder) can run artisan commands
+RUN apk add --no-cache php84 php84-mbstring php84-openssl php84-tokenizer php84-xml php84-ctype php84-json php84-dom php84-fileinfo \
+    && ln -sf /usr/bin/php84 /usr/bin/php
 
 COPY package.json yarn.lock* package-lock.json* ./
 RUN if [ -f yarn.lock ]; then yarn install --frozen-lockfile --ignore-optional; \
@@ -24,9 +28,11 @@ RUN if [ -f yarn.lock ]; then yarn install --frozen-lockfile --ignore-optional; 
 COPY . .
 COPY --from=vendor /app/vendor ./vendor
 
+# Provide a temporary .env so artisan commands inside vite build never fail on missing APP_KEY
+RUN cp -n .env.example .env 2>/dev/null || printf "APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n" > .env
+
 ENV NODE_OPTIONS="--max-old-space-size=1024"
 RUN npx vite build
-
 
 # --- Stage 3: Ultra-Slim Production PHP 8.4-FPM + Nginx (~115 MB) ---
 FROM php:8.4-fpm-alpine
@@ -62,8 +68,8 @@ COPY artisan composer.json ./
 COPY --from=vendor /app/vendor ./vendor
 COPY --from=assets /app/public/build ./public/build
 
-# Strip unneeded vendor docs/tests and set permissions
-RUN mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /run/nginx \
+# Strip unneeded vendor docs/tests and set permissions (including storage/app/public)
+RUN mkdir -p storage/app/public storage/framework/cache storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /run/nginx \
     && find vendor -type d \( -name "tests" -o -name "Tests" -o -name "docs" -o -name ".git" \) -exec rm -rf {} + 2>/dev/null || true \
     && chown -R www-data:www-data storage bootstrap/cache \
     && chmod -R 775 storage bootstrap/cache
