@@ -12,12 +12,14 @@ RUN composer install \
     --optimize-autoloader \
     --ignore-platform-reqs
 
-# --- Stage 2: Build Vite + Inertia + React Assets (Includes PHP CLI for Laravel Wayfinder) ---
+# --- Stage 2: Build Vite + Inertia + React Assets (Includes PHP 8.4 CLI + Core Extensions) ---
 FROM node:22-alpine AS assets
 WORKDIR /app
 
-# Install minimal PHP 8.4 CLI so Vite plugins (like @laravel/vite-plugin-wayfinder) can run artisan commands
-RUN apk add --no-cache php84 php84-mbstring php84-openssl php84-tokenizer php84-xml php84-ctype php84-json php84-dom php84-fileinfo \
+RUN apk add --no-cache \
+        php84 php84-mbstring php84-openssl php84-tokenizer php84-xml \
+        php84-ctype php84-json php84-dom php84-fileinfo php84-session \
+        php84-pdo php84-pdo_sqlite php84-filter php84-simplexml php84-xmlwriter \
     && ln -sf /usr/bin/php84 /usr/bin/php
 
 COPY package.json yarn.lock* package-lock.json* ./
@@ -28,8 +30,7 @@ RUN if [ -f yarn.lock ]; then yarn install --frozen-lockfile --ignore-optional; 
 COPY . .
 COPY --from=vendor /app/vendor ./vendor
 
-# Provide a temporary .env so artisan commands inside vite build never fail on missing APP_KEY
-RUN cp -n .env.example .env 2>/dev/null || printf "APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n" > .env
+RUN cp -n .env.example .env 2>/dev/null || printf "APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nDB_CONNECTION=sqlite\nDB_DATABASE=:memory:\nSESSION_DRIVER=array\nCACHE_STORE=array\n" > .env
 
 ENV NODE_OPTIONS="--max-old-space-size=1024"
 RUN npx vite build
