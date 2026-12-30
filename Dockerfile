@@ -8,7 +8,8 @@ RUN if [ -f yarn.lock ]; then yarn install --frozen-lockfile --ignore-optional; 
     else npm install; fi
 
 COPY . .
-RUN if [ -f yarn.lock ]; then yarn build; else npm run build; fi
+ENV NODE_OPTIONS="--max-old-space-size=1024"
+RUN npx vite build
 
 # --- Stage 2: Install Composer Dependencies (Excluded from Final Image) ---
 FROM composer:2 AS vendor
