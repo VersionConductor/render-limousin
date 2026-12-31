@@ -15,14 +15,11 @@ RUN composer install \
     --ignore-platform-reqs
 
 # --- Stage 2: Build Vite + Inertia + React assets ---
-FROM node:22-alpine AS assets
+# PHP 8.4 and its core extensions come with this image; only Node is added
+FROM php:8.4-cli-alpine AS assets
 WORKDIR /app
 
-RUN apk add --no-cache \
-        php84 php84-mbstring php84-openssl php84-tokenizer php84-xml \
-        php84-ctype php84-curl php84-dom php84-fileinfo php84-session \
-        php84-pdo php84-pdo_sqlite php84-filter php84-simplexml php84-xmlwriter \
-    && ln -sf /usr/bin/php84 /usr/bin/php
+RUN apk add --no-cache nodejs npm yarn
 
 COPY package.json yarn.lock* package-lock.json* ./
 RUN if [ -f yarn.lock ]; then yarn install --frozen-lockfile --ignore-optional; \
