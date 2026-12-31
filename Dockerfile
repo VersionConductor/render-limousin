@@ -1,4 +1,6 @@
-# --- Stage 1: Install Composer Dependencies First ---
+# syntax=docker/dockerfile:1
+
+# --- Stage 1: Composer dependencies ---
 FROM composer:2 AS vendor
 WORKDIR /app
 
@@ -12,13 +14,13 @@ RUN composer install \
     --optimize-autoloader \
     --ignore-platform-reqs
 
-# --- Stage 2: Build Vite + Inertia + React Assets (Includes PHP 8.4 CLI + Core Extensions) ---
+# --- Stage 2: Build Vite + Inertia + React assets ---
 FROM node:22-alpine AS assets
 WORKDIR /app
 
 RUN apk add --no-cache \
         php84 php84-mbstring php84-openssl php84-tokenizer php84-xml \
-        php84-ctype php84-json php84-dom php84-fileinfo php84-session \
+        php84-ctype php84-curl php84-dom php84-fileinfo php84-session \
         php84-pdo php84-pdo_sqlite php84-filter php84-simplexml php84-xmlwriter \
     && ln -sf /usr/bin/php84 /usr/bin/php
 
@@ -30,31 +32,32 @@ RUN if [ -f yarn.lock ]; then yarn install --frozen-lockfile --ignore-optional; 
 COPY . .
 COPY --from=vendor /app/vendor ./vendor
 
-RUN cp -n .env.example .env 2>/dev/null || printf "APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nDB_CONNECTION=sqlite\nDB_DATABASE=:memory:\nSESSION_DRIVER=array\nCACHE_STORE=array\n" > .env
+# Remove cached manifests from your machine (they may list dev-only packages)
+RUN rm -f bootstrap/cache/*.php \
+    && (test -f .env || cp .env.example .env 2>/dev/null \
+        || printf 'APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nDB_CONNECTION=sqlite\nDB_DATABASE=:memory:\nSESSION_DRIVER=array\nCACHE_STORE=array\n' > .env)
 
 ENV NODE_OPTIONS="--max-old-space-size=1024"
 RUN npx vite build
 
-# --- Stage 3: Ultra-Slim Production PHP 8.4-FPM + Nginx (~115 MB) ---
+# --- Stage 3: Production PHP 8.4-FPM + Nginx ---
 FROM php:8.4-fpm-alpine
 
-# Install runtime libs + temporary build deps, compile extensions, strip binaries, and purge build deps in 1 layer
+# mbstring and opcache settings: mbstring already ships with the base image
 RUN apk add --no-cache \
         nginx gettext \
-        libpng libjpeg-turbo freetype libzip icu-libs postgresql-libs \
+        libpng libjpeg-turbo freetype libzip icu-libs libpq \
     && apk add --no-cache --virtual .build-deps \
         $PHPIZE_DEPS libpng-dev libjpeg-turbo-dev freetype-dev \
-        oniguruma-dev libxml2-dev libzip-dev icu-dev postgresql-dev \
+        libzip-dev icu-dev postgresql-dev \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \
     && docker-php-ext-install -j$(nproc) \
-        pdo_mysql pdo_pgsql mbstring exif pcntl bcmath gd zip intl opcache \
-    && strip --strip-unneeded /usr/local/lib/php/extensions/*/*.so \
+        pdo_mysql pdo_pgsql exif pcntl bcmath gd zip intl opcache \
     && apk del --no-network .build-deps \
-    && rm -rf /tmp/* /var/cache/apk/* /usr/src/*
+    && rm -rf /tmp/*
 
 WORKDIR /var/www/html
 
-# Copy ONLY required application folders (excludes tests, docker, docs, node_modules)
 COPY app ./app
 COPY bootstrap ./bootstrap
 COPY config ./config
@@ -65,61 +68,93 @@ COPY routes ./routes
 COPY storage ./storage
 COPY artisan composer.json ./
 
-# Copy pre-installed vendor and compiled Vite assets from Stages 1 & 2
 COPY --from=vendor /app/vendor ./vendor
 COPY --from=assets /app/public/build ./public/build
 
-# Strip unneeded vendor docs/tests and set permissions (including storage/app/public)
-RUN mkdir -p storage/app/public storage/framework/cache storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /run/nginx \
-    && find vendor -type d \( -name "tests" -o -name "Tests" -o -name "docs" -o -name ".git" \) -exec rm -rf {} + 2>/dev/null || true \
-    && chown -R www-data:www-data storage bootstrap/cache \
-    && chmod -R 775 storage bootstrap/cache
+RUN rm -f bootstrap/cache/*.php public/hot \
+    && mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions \
+        storage/framework/views storage/logs bootstrap/cache /run/nginx \
+    && chown -R www-data:www-data storage bootstrap/cache database \
+    && chmod -R 775 storage bootstrap/cache database
 
-# Tune OPcache for low-memory (512 MB) Render Free containers
-RUN printf 'opcache.enable=1\n\
-opcache.memory_consumption=64\n\
-opcache.interned_strings_buffer=8\n\
-opcache.max_accelerated_files=10000\n\
-opcache.validate_timestamps=0\n\
-opcache.save_comments=1\n' > /usr/local/etc/php/conf.d/opcache.ini
+COPY <<'EOF' /usr/local/etc/php/conf.d/zz-app.ini
+opcache.enable=1
+opcache.memory_consumption=64
+opcache.interned_strings_buffer=8
+opcache.max_accelerated_files=10000
+opcache.validate_timestamps=0
+upload_max_filesize=20M
+post_max_size=25M
+EOF
 
-# Tune PHP-FPM pool safely for Render Free (512 MB RAM) to stop pm.max_children warnings
-RUN printf '[www]\n\
-pm = dynamic\n\
-pm.max_children = 8\n\
-pm.start_servers = 2\n\
-pm.min_spare_servers = 2\n\
-pm.max_spare_servers = 4\n\
-pm.max_requests = 500\n' > /usr/local/etc/php-fpm.d/zz-render.conf
+# Sized for 512 MB RAM
+COPY <<'EOF' /usr/local/etc/php-fpm.d/zz-render.conf
+[www]
+pm = dynamic
+pm.max_children = 5
+pm.start_servers = 2
+pm.min_spare_servers = 1
+pm.max_spare_servers = 3
+pm.max_requests = 500
+EOF
 
-# Nginx config template using Render's dynamic ${PORT}
-RUN printf 'server {\n\
-    listen ${PORT};\n\
-    server_name _;\n\
-    root /var/www/html/public;\n\
-    index index.php index.html;\n\
-    client_max_body_size 50M;\n\n\
-    gzip on;\n\
-    gzip_types text/plain text/css application/json application/javascript text/xml application/xml;\n\n\
-    location / {\n\
-        try_files $uri $uri/ /index.php?$query_string;\n\
-    }\n\n\
-    location ~* \\.(js|css|png|jpg|jpeg|gif|ico|svg|woff2?)$ {\n\
-        expires 1y;\n\
-        add_header Cache-Control "public, immutable";\n\
-        try_files $uri =404;\n\
-    }\n\n\
-    location ~ \\.php$ {\n\
-        fastcgi_pass 127.0.0.1:9000;\n\
-        fastcgi_index index.php;\n\
-        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;\n\
-        include fastcgi_params;\n\
-    }\n\n\
-    location ~ /\\.(?!well-known).* {\n\
-        deny all;\n\
-    }\n\
-}\n' > /etc/nginx/http.d/default.conf.template
+COPY <<'EOF' /etc/nginx/http.d/default.conf.template
+server {
+    listen ${PORT};
+    server_name _;
+    root /var/www/html/public;
+    index index.php;
+    client_max_body_size 25M;
+
+    gzip on;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    # Only Vite's hashed files are safe to cache forever
+    location /build/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    location ~ \.php$ {
+        try_files $uri =404;
+        fastcgi_pass 127.0.0.1:9000;
+        fastcgi_index index.php;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+    }
+
+    location ~ /\.(?!well-known) {
+        deny all;
+    }
+}
+EOF
+
+COPY --chmod=755 <<'EOF' /usr/local/bin/start.sh
+#!/bin/sh
+set -e
+
+export PORT="${PORT:-10000}"
+envsubst '${PORT}' < /etc/nginx/http.d/default.conf.template > /etc/nginx/http.d/default.conf
+
+cd /var/www/html
+rm -f public/storage
+php artisan storage:link --no-interaction
+php artisan config:clear
+php artisan route:cache
+php artisan view:cache
+php artisan migrate --force
+
+# Artisan ran as root: give the files back to PHP-FPM
+chown -R www-data:www-data storage bootstrap/cache database
+
+php-fpm -D
+exec nginx -g 'daemon off;'
+EOF
 
 EXPOSE 10000
-
-CMD sh -c "export PORT=\${PORT:-10000} && envsubst '\${PORT}' < /etc/nginx/http.d/default.conf.template > /etc/nginx/http.d/default.conf && php-fpm -D && rm -f public/storage && php artisan storage:link --no-interaction || true && php artisan config:clear && php artisan route:cache && php artisan view:cache && (php artisan migrate --force || true) && nginx -g 'daemon off;'"
+CMD ["/usr/local/bin/start.sh"]
